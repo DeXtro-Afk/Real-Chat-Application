@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VibeChat — Real-Time Messaging</title>
+    <meta name="description" content="VibeChat — fast, direct, real-time DM-only messaging.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<!-- ── AUTH SCREEN ──────────────────────────────────────────────────────────── -->
+<div id="auth-screen">
+    <!-- Login -->
+    <div id="login-page" class="auth-card">
+        <div class="auth-logo">💬 <span>VibeChat</span></div>
+        <h1 class="auth-heading">Welcome back</h1>
+        <p class="auth-sub">Sign in to continue your conversations</p>
+
+        <div id="login-error" class="auth-error hidden"></div>
+
+        <label class="auth-label">Username</label>
+        <input type="text" id="login-username" placeholder="your username" autocomplete="username">
+
+        <label class="auth-label">Password</label>
+        <div class="pw-wrap">
+            <input type="password" id="login-password" placeholder="password" autocomplete="current-password">
+            <button class="pw-toggle" data-target="login-password" type="button">👁</button>
+        </div>
+
+        <button id="login-btn" class="auth-btn">Log In</button>
+        <p class="auth-switch">New here? <a id="go-signup" href="#">Create account</a></p>
+    </div>
+
+    <!-- Signup -->
+    <div id="signup-page" class="auth-card hidden">
+        <div class="auth-logo">💬 <span>VibeChat</span></div>
+        <h1 class="auth-heading">Create account</h1>
+        <p class="auth-sub">Pick an avatar and choose a unique username</p>
+
+        <div id="signup-error" class="auth-error hidden"></div>
+
+        <label class="auth-label">Choose Avatar</label>
+        <div id="avatar-selection" class="avatar-grid"></div>
+
+        <label class="auth-label">Username</label>
+        <input type="text" id="signup-username" placeholder="unique username" autocomplete="username">
+
+        <label class="auth-label">Password</label>
+        <div class="pw-wrap">
+            <input type="password" id="signup-password" placeholder="password" autocomplete="new-password">
+            <button class="pw-toggle" data-target="signup-password" type="button">👁</button>
+        </div>
+
+        <label class="auth-label">Confirm Password</label>
+        <div class="pw-wrap">
+            <input type="password" id="signup-confirm" placeholder="confirm password" autocomplete="new-password">
+            <button class="pw-toggle" data-target="signup-confirm" type="button">👁</button>
+        </div>
+
+        <button id="signup-btn" class="auth-btn">Create Account</button>
+        <p class="auth-switch">Already have one? <a id="go-login" href="#">Log in</a></p>
+    </div>
+</div>
+
+<!-- ── APP SCREEN ───────────────────────────────────────────────────────────── -->
+<div id="app-screen" class="app-layout hidden">
+
+    <!-- Left Sidebar: DM conversations -->
+    <aside class="left-sidebar">
+        <div class="sidebar-top">
+            <div class="app-brand">💬 <span>VibeChat</span></div>
+        </div>
+
+        <div class="dm-search-wrap">
+            <div class="dm-search-box">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="dm-search-input" placeholder="Find a conversation" autocomplete="off">
+            </div>
+        </div>
+
+        <!-- Search Results Dropdown -->
+        <div id="search-results" class="search-results hidden"></div>
+
+        <div class="dm-section-label">Direct Messages</div>
+        <div id="dm-list" class="dm-list"></div>
+
+        <!-- Profile strip -->
+        <div class="profile-strip">
+            <div class="ps-left" id="my-profile-btn">
+                <div class="ps-avatar-wrap">
+                    <img src="" alt="" id="my-avatar-img">
+                    <span class="status-dot online" id="my-status-dot"></span>
+                </div>
+                <div class="ps-info">
+                    <span class="ps-name" id="my-strip-name">—</span>
+                    <span class="ps-status" id="my-strip-status">Online</span>
+                </div>
+            </div>
+            <button class="logout-btn" id="logout-btn" title="Logout">⏻</button>
+        </div>
+    </aside>
+
+    <!-- Center: Chat -->
+    <main class="chat-area">
+        <header class="chat-header">
+            <div class="ch-left">
+                <div class="ch-avatar-wrap" id="ch-avatar-wrap" style="display:none;">
+                    <img src="" alt="" id="ch-avatar" class="ch-avatar">
+                    <span class="status-dot online" id="ch-status-dot"></span>
+                </div>
+                <div>
+                    <div class="ch-title" id="chat-title">VibeChat</div>
+                    <div class="ch-sub" id="chat-sub">Select someone to start chatting</div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Empty state -->
+        <div id="empty-state" class="empty-state">
+            <div class="es-icon">💬</div>
+            <h2>Your Messages</h2>
+            <p>Click on a user on the right to send a DM request, or open an existing conversation.</p>
+        </div>
+
+        <!-- Messages loading spinner -->
+        <div id="messages-loading" class="messages-loading hidden">
+            <div class="loading-spinner"></div>
+        </div>
+
+        <div class="chat-messages hidden" id="chat-messages"></div>
+
+        <div class="typing-bar hidden" id="typing-indicator">
+            <div class="typing-dots"><span></span><span></span><span></span></div>
+            <span id="typing-text">Someone is typing</span>
+        </div>
+
+        <div class="chat-input-wrapper hidden" id="chat-input-wrapper">
+            <form id="chat-form" class="chat-form-inner">
+                <input type="text" id="message-input" placeholder="Message..." autocomplete="off">
+                <button type="submit" class="send-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+            </form>
+        </div>
+    </main>
+
+    <!-- Right Sidebar: All Users -->
+    <aside class="right-sidebar" id="right-sidebar">
+        <div class="rs-header">Users</div>
+        <div id="all-users-list" class="all-users-list"></div>
+    </aside>
+
+    <!-- Toast Container (supports multiple toasts) -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- Status Modal -->
+    <div class="modal-backdrop hidden" id="modal-backdrop"></div>
+    <div class="status-modal hidden" id="status-modal">
+        <div class="modal-avatar-wrap">
+            <img src="" alt="" id="modal-avatar" class="modal-avatar">
+            <span class="status-dot online" id="modal-status-dot"></span>
+        </div>
+        <div class="modal-username" id="modal-username"></div>
+        <div class="modal-subtitle">Set your status</div>
+        <div class="status-options">
+            <button class="status-option" data-status="online">
+                <span class="so-dot online"></span>
+                <div class="so-text">
+                    <div class="so-name">Online</div>
+                    <div class="so-desc">Available</div>
+                </div>
+            </button>
+            <button class="status-option" data-status="dnd">
+                <span class="so-dot dnd"></span>
+                <div class="so-text">
+                    <div class="so-name">Do Not Disturb</div>
+                    <div class="so-desc">Busy</div>
+                </div>
+            </button>
+            <button class="status-option" data-status="invisible">
+                <span class="so-dot invisible"></span>
+                <div class="so-text">
+                    <div class="so-name">Invisible</div>
+                    <div class="so-desc">Appear offline</div>
+                </div>
+            </button>
+        </div>
+        <button class="modal-cancel-btn" id="close-modal-btn">Cancel</button>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/client.js"></script>
+</body>
+</html>
