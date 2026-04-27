@@ -116,6 +116,14 @@
                     <div class="ch-sub" id="chat-sub">Select someone to start chatting</div>
                 </div>
             </div>
+            <button class="users-toggle-btn" id="users-toggle-btn" type="button" title="Toggle users panel" aria-expanded="true" aria-controls="right-sidebar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                    <circle cx="9" cy="7" r="4"/>
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                </svg>
+            </button>
         </header>
 
         <!-- Empty state -->
@@ -189,6 +197,23 @@
             </button>
         </div>
         <button class="modal-cancel-btn" id="close-modal-btn">Cancel</button>
+    </div>
+
+    <!-- Other User Profile Modal -->
+    <div class="user-profile-modal hidden" id="user-profile-modal">
+        <div class="modal-avatar-wrap">
+            <img src="" alt="" id="profile-avatar" class="modal-avatar">
+            <span class="status-dot invisible" id="profile-status-dot"></span>
+        </div>
+        <div class="modal-username" id="profile-username"></div>
+        <div class="modal-subtitle" id="profile-subtitle">Offline</div>
+        <div class="profile-actions">
+            <button class="profile-action primary hidden" id="profile-open-dm-btn" type="button">Open DM</button>
+            <button class="profile-action primary hidden" id="profile-accept-dm-btn" type="button">Accept DM</button>
+            <button class="profile-action primary hidden" id="profile-request-dm-btn" type="button">Send DM Request</button>
+            <button class="profile-action danger hidden" id="profile-remove-dm-btn" type="button">Remove DM</button>
+        </div>
+        <button class="modal-cancel-btn" id="close-profile-modal-btn">Cancel</button>
     </div>
 </div>
 

@@ -37,11 +37,36 @@ io.use((socket, next) => sessionMiddleware(socket.request, {}, next));
 const online   = {};
 const sockToDb = {};
 
+function parsePositiveInt(value) {
+    const id = Number(value);
+    return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function roomFor(a, b) {
+    return `dm_${Math.min(a, b)}_${Math.max(a, b)}`;
+}
+
+function parseDmRoom(room) {
+    if (typeof room !== 'string') return null;
+    const match = /^dm_(\d+)_(\d+)$/.exec(room);
+    if (!match) return null;
+    const id1 = parsePositiveInt(match[1]);
+    const id2 = parsePositiveInt(match[2]);
+    if (!id1 || !id2 || id1 === id2) return null;
+    return { id1, id2 };
+}
+
+function emitToUser(userId, event, payload) {
+    const user = online[userId];
+    if (user) io.to(user.socketId).emit(event, payload);
+}
+
 io.on('connection', (socket) => {
     const sess = socket.request.session;
     if (!sess || !sess.userId) { socket.disconnect(true); return; }
 
-    const dbId = parseInt(sess.userId);
+    const dbId = parsePositiveInt(sess.userId);
+    if (!dbId) { socket.disconnect(true); return; }
     online[dbId]        = { socketId: socket.id, username: sess.username, avatar: sess.avatar, status: 'online', dbId };
     sockToDb[socket.id] = dbId;
 
@@ -63,9 +88,9 @@ io.on('connection', (socket) => {
 
     // ── DM Message (FIXED: toDbId now included in payload) ─────────────────────
     socket.on('msg:dm', async ({ toDbId: rawToDbId, message, timestamp }) => {
-        const toDbId = parseInt(rawToDbId);
+        const toDbId = parsePositiveInt(rawToDbId);
         const u = online[dbId];
-        if (!u || !message?.trim()) return;
+        if (!u || !toDbId || toDbId === dbId || !message?.trim()) return;
 
         // Verify accepted DM relationship
         const chk = await pool.query(
@@ -76,15 +101,18 @@ io.on('connection', (socket) => {
         );
         if (!chk.rows.length) { socket.emit('error:dm', 'Not authorized to DM this user'); return; }
 
-        const room = `dm_${Math.min(dbId, toDbId)}_${Math.max(dbId, toDbId)}`;
+        const room = roomFor(dbId, toDbId);
 
-        await pool.query('INSERT INTO messages(sender_id,room,content) VALUES($1,$2,$3)',
-            [dbId, room, message.trim()]).catch(console.error);
+        const inserted = await pool.query(
+            'INSERT INTO messages(sender_id,room,content) VALUES($1,$2,$3) RETURNING id',
+            [dbId, room, message.trim()]
+        );
 
         // FIXED: toDbId is now included so sender can match the message to the correct chat
         const payload = {
             senderDbId: dbId,
             toDbId,        // ← this was missing before, causing one-way display bug
+            messageId: inserted.rows[0].id,
             username: u.username,
             avatar: u.avatar,
             message: message.trim(),
@@ -104,7 +132,7 @@ io.on('connection', (socket) => {
 
     // ── Typing indicators (both directions) ────────────────────────────────────
     socket.on('typing:dm', ({ toDbId: rawToDbId, isTyping }) => {
-        const toDbId = parseInt(rawToDbId);
+        const toDbId = parsePositiveInt(rawToDbId);
         const u = online[dbId];
         const recipient = online[toDbId];
         if (!u || !recipient) return;
@@ -125,12 +153,22 @@ io.on('connection', (socket) => {
 
     // ── DM Request: send ───────────────────────────────────────────────────────
     socket.on('dm-req:send', async ({ receiverDbId: rawId }) => {
-        const receiverDbId = parseInt(rawId);
+        const receiverDbId = parsePositiveInt(rawId);
         const u = online[dbId];
-        if (!u || receiverDbId === dbId) return;
+        if (!u || !receiverDbId || receiverDbId === dbId) return;
         try {
+            const existing = await pool.query(
+                `SELECT id, status FROM dm_requests
+                 WHERE (sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1)`,
+                [dbId, receiverDbId]
+            );
+            if (existing.rows.length) {
+                if (existing.rows[0].status !== 'declined') return;
+                await pool.query('DELETE FROM dm_requests WHERE id=$1', [existing.rows[0].id]);
+            }
+
             const { rows } = await pool.query(
-                'INSERT INTO dm_requests(sender_id,receiver_id) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING *',
+                'INSERT INTO dm_requests(sender_id,receiver_id) VALUES($1,$2) RETURNING *',
                 [dbId, receiverDbId]
             );
             if (!rows.length) return;
@@ -178,14 +216,35 @@ io.on('connection', (socket) => {
     });
 
     // ── Load message history ───────────────────────────────────────────────────
+    socket.on('dm:remove', async ({ partnerDbId: rawPartnerDbId }) => {
+        const partnerDbId = parsePositiveInt(rawPartnerDbId);
+        if (!partnerDbId || partnerDbId === dbId) return;
+
+        try {
+            const room = roomFor(dbId, partnerDbId);
+            const { rows } = await pool.query(
+                `DELETE FROM dm_requests
+                 WHERE (sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1)
+                 RETURNING status`,
+                [dbId, partnerDbId]
+            );
+            if (!rows.length) return;
+
+            await pool.query('DELETE FROM messages WHERE room=$1', [room]);
+
+            socket.emit('dm:removed', { partnerDbId, room });
+            emitToUser(partnerDbId, 'dm:removed', { partnerDbId: dbId, room });
+        } catch (e) { console.error(e); }
+    });
+
     socket.on('messages:load', async ({ room }) => {
         try {
-            // Only allow DM rooms for users involved
-            if (!room.startsWith('dm_')) return;
-            const parts  = room.split('_');
-            const id1    = parseInt(parts[1]);
-            const id2    = parseInt(parts[2]);
-            const otherId = id1 === dbId ? id2 : id1;
+            const parsed = parseDmRoom(room);
+            if (!parsed || (parsed.id1 !== dbId && parsed.id2 !== dbId)) return;
+
+            const otherId = parsed.id1 === dbId ? parsed.id2 : parsed.id1;
+            const expectedRoom = roomFor(dbId, otherId);
+            if (room !== expectedRoom) return;
 
             const chk = await pool.query(
                 `SELECT 1 FROM dm_requests
@@ -200,13 +259,36 @@ io.on('connection', (socket) => {
                         u.username, u.avatar
                  FROM messages m JOIN users u ON u.id=m.sender_id
                  WHERE m.room=$1 ORDER BY m.created_at ASC LIMIT 100`,
-                [room]
+                [expectedRoom]
             );
-            socket.emit('messages:loaded', { room, messages: rows });
+            socket.emit('messages:loaded', { room: expectedRoom, messages: rows });
         } catch (e) { console.error(e); }
     });
 
     // ── Disconnect ─────────────────────────────────────────────────────────────
+    socket.on('msg:delete', async ({ messageId: rawMessageId }) => {
+        const messageId = parsePositiveInt(rawMessageId);
+        if (!messageId) return;
+
+        try {
+            const { rows } = await pool.query(
+                'SELECT id, sender_id, room FROM messages WHERE id=$1',
+                [messageId]
+            );
+            if (!rows.length || rows[0].sender_id !== dbId) return;
+
+            const parsed = parseDmRoom(rows[0].room);
+            if (!parsed || (parsed.id1 !== dbId && parsed.id2 !== dbId)) return;
+
+            await pool.query('DELETE FROM messages WHERE id=$1 AND sender_id=$2', [messageId, dbId]);
+
+            const otherId = parsed.id1 === dbId ? parsed.id2 : parsed.id1;
+            const payload = { messageId, room: rows[0].room };
+            socket.emit('msg:deleted', payload);
+            emitToUser(otherId, 'msg:deleted', payload);
+        } catch (e) { console.error(e); }
+    });
+
     socket.on('disconnect', () => {
         delete online[dbId];
         delete sockToDb[socket.id];

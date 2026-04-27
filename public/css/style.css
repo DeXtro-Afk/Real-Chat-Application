@@ -580,6 +580,7 @@ button {
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
+    justify-content: space-between;
     flex-shrink: 0;
     /* Keep header above messages during scroll */
     z-index: 2;
@@ -590,6 +591,36 @@ button {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
+}
+
+.ch-left.profile-clickable {
+    cursor: pointer;
+}
+
+.users-toggle-btn {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-hover);
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color .15s, background .15s, border-color .15s;
+}
+
+.users-toggle-btn:hover {
+    color: var(--text-main);
+    border-color: rgba(255, 255, 255, .12);
+}
+
+#app-screen.users-collapsed .users-toggle-btn {
+    color: var(--accent);
+    background: rgba(88, 101, 242, .14);
 }
 
 .ch-avatar-wrap {
@@ -696,6 +727,7 @@ button {
     animation: msgIn .18s ease-out both;
     transition: background .1s;
     will-change: opacity, transform;
+    position: relative;
 }
 
 .message:hover {
@@ -730,6 +762,11 @@ button {
     margin-bottom: 2px;
 }
 
+.msg-content {
+    min-width: 0;
+    max-width: min(720px, 100%);
+}
+
 .msg-username {
     font-weight: 600;
     font-size: .9rem;
@@ -750,6 +787,39 @@ button {
     line-height: 1.5;
     font-size: .9rem;
     word-break: break-word;
+}
+
+.msg-delete-btn {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    margin-left: auto;
+    opacity: 0;
+    transform: translateY(2px);
+    transition: opacity .12s, color .12s, background .12s, transform .12s;
+    flex-shrink: 0;
+}
+
+.message:hover .msg-delete-btn,
+.msg-delete-btn:focus-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.msg-delete-btn:hover {
+    color: var(--red);
+    background: rgba(242, 63, 67, .12);
+}
+
+.message.removing {
+    opacity: .35;
 }
 
 .typing-bar {
@@ -874,6 +944,18 @@ button {
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
+    overflow: hidden;
+    transition: width .2s ease, border-color .2s ease;
+}
+
+#app-screen.users-collapsed .right-sidebar {
+    width: 0;
+    border-left-color: transparent;
+}
+
+#app-screen.users-collapsed .right-sidebar > * {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .rs-header {
@@ -1040,6 +1122,64 @@ button {
     box-shadow: 0 24px 70px rgba(0, 0, 0, .75);
     animation: popInCenter .22s cubic-bezier(.34, 1.56, .64, 1) forwards;
     will-change: transform, opacity;
+}
+
+.user-profile-modal {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1000;
+    background: var(--bg-panel);
+    border-radius: 16px;
+    padding: 2rem 1.8rem 1.5rem;
+    width: 320px;
+    text-align: center;
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .75);
+    animation: popInCenter .22s cubic-bezier(.34, 1.56, .64, 1) forwards;
+    will-change: transform, opacity;
+}
+
+.profile-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 1rem;
+}
+
+.profile-action {
+    width: 100%;
+    padding: .75rem 1rem;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: .88rem;
+    font-weight: 700;
+    font-family: 'Inter', sans-serif;
+    transition: background .15s, border-color .15s, color .15s;
+}
+
+.profile-action.primary {
+    background: rgba(88, 101, 242, .18);
+    color: #aeb6ff;
+    border-color: rgba(88, 101, 242, .24);
+}
+
+.profile-action.primary:hover {
+    background: rgba(88, 101, 242, .28);
+    color: #fff;
+}
+
+.profile-action.danger {
+    background: rgba(242, 63, 67, .12);
+    color: #ff8b8e;
+    border-color: rgba(242, 63, 67, .2);
+}
+
+.profile-action.danger:hover {
+    background: rgba(242, 63, 67, .2);
+    color: #fff;
 }
 
 @keyframes popInCenter {

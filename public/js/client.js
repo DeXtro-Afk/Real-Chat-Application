@@ -38,10 +38,22 @@ const modalUsername  = document.getElementById('modal-username');
 const modalAvatarEl  = document.getElementById('modal-avatar');
 const modalStatusDot = document.getElementById('modal-status-dot');
 
+const userProfileModal     = document.getElementById('user-profile-modal');
+const closeProfileModalBtn = document.getElementById('close-profile-modal-btn');
+const profileAvatar        = document.getElementById('profile-avatar');
+const profileStatusDot     = document.getElementById('profile-status-dot');
+const profileUsername      = document.getElementById('profile-username');
+const profileSubtitle      = document.getElementById('profile-subtitle');
+const profileOpenDmBtn     = document.getElementById('profile-open-dm-btn');
+const profileAcceptDmBtn   = document.getElementById('profile-accept-dm-btn');
+const profileRequestDmBtn  = document.getElementById('profile-request-dm-btn');
+const profileRemoveDmBtn   = document.getElementById('profile-remove-dm-btn');
+
 const dmList         = document.getElementById('dm-list');
 const dmSearchInput  = document.getElementById('dm-search-input');
 const searchResults  = document.getElementById('search-results');
 const allUsersList   = document.getElementById('all-users-list');
+const usersToggleBtn = document.getElementById('users-toggle-btn');
 
 // FIX: replaced single toast element with container for multiple toasts
 const toastContainer = document.getElementById('toast-container');
@@ -54,6 +66,8 @@ let currentRoom        = null;
 let onlineUsers        = {};
 let dmPartners         = {};
 let sentRequests       = {};
+let pendingRequests    = {};
+let activeProfileUser  = null;
 let typingTimer        = null;
 // FIX: userList cache now lives outside render fn to avoid accidental wipes
 let allUsersCache      = [];
@@ -73,6 +87,73 @@ function fmtTime(d) {
     let h = d.getHours(), m = d.getMinutes(), ap = h >= 12 ? 'PM' : 'AM';
     h = h % 12 || 12;
     return `${h}:${m < 10 ? '0'+m : m} ${ap}`;
+}
+
+function addUserToCache(user) {
+    const id = parseInt(user.senderId ?? user.partner_id ?? user.dbId ?? user.id);
+    if (!id || id === myUser?.id) return;
+
+    const cached = allUsersCache.find(u => u.id === id);
+    const username = user.username || user.senderUsername || user.partner_username || cached?.username || 'Unknown User';
+    const avatar = user.avatar || user.senderAvatar || user.partner_avatar || cached?.avatar || '';
+
+    if (cached) {
+        cached.username = username;
+        cached.avatar = avatar;
+    } else {
+        allUsersCache.push({ id, username, avatar });
+        allUsersCache.sort((a, b) => a.username.localeCompare(b.username));
+    }
+}
+
+function rememberPendingRequest(req) {
+    if (!req?.senderId) return;
+    pendingRequests[req.senderId] = {
+        id: req.id,
+        senderId: req.senderId,
+        senderUsername: req.senderUsername,
+        senderAvatar: req.senderAvatar
+    };
+    addUserToCache(req);
+}
+
+function getUserProfile(userId, fallback = {}) {
+    const id = parseInt(userId);
+    const cached = allUsersCache.find(u => u.id === id) || {};
+    const onlineInfo = onlineUsers[id] || {};
+    const partner = dmPartners[id] || {};
+    const pending = pendingRequests[id] || null;
+    const sent = sentRequests[id] || null;
+
+    return {
+        id,
+        username: fallback.username || onlineInfo.username || partner.partner_username || pending?.senderUsername || cached.username || 'Unknown User',
+        avatar: fallback.avatar || onlineInfo.avatar || partner.partner_avatar || pending?.senderAvatar || cached.avatar || '',
+        status: onlineInfo.status || 'invisible',
+        isPartner: !!dmPartners[id],
+        pending,
+        sent
+    };
+}
+
+function hideActionButtons() {
+    [profileOpenDmBtn, profileAcceptDmBtn, profileRequestDmBtn, profileRemoveDmBtn].forEach(btn => btn.classList.add('hidden'));
+}
+
+function clearCurrentChat() {
+    currentPartnerDbId = null;
+    currentRoom = null;
+    chAvatarWrap.style.display = 'none';
+    chAvatarWrap.style.cursor = '';
+    chAvatarWrap.onclick = null;
+    chatTitle.textContent = 'VibeChat';
+    chatSub.textContent = 'Select someone to start chatting';
+    emptyState.classList.remove('hidden');
+    typingBar.classList.add('hidden');
+    messagesLoading.classList.add('hidden');
+    chatMessages.classList.add('hidden');
+    chatMessages.innerHTML = '';
+    chatInputWrap.classList.add('hidden');
 }
 
 // ── Build avatar grid ─────────────────────────────────────────────────────────
@@ -183,7 +264,16 @@ async function loadDmData() {
         const data = await res.json();
         data.accepted.forEach(p => { dmPartners[p.partner_id]    = p; });
         data.sent.forEach(r     => { sentRequests[r.receiver_id] = { status: r.status }; });
+        data.pending.forEach(r  => {
+            rememberPendingRequest({
+                id: r.id,
+                senderId: r.sender_id,
+                senderUsername: r.sender_username,
+                senderAvatar: r.sender_avatar
+            });
+        });
         renderDmList();
+        renderAllUsers();
     } catch(e) { console.error(e); }
 }
 
@@ -209,17 +299,12 @@ function connectSocket() {
 
     socket.on('user:joined', u => {
         onlineUsers[u.dbId] = u;
-        // FIX: add to cache if not already there
-        if (!allUsersCache.find(x => x.id === u.dbId)) {
-            allUsersCache.push({ id: u.dbId, username: u.username, avatar: u.avatar });
-        }
+        addUserToCache(u);
         refreshUserStatuses();
     });
 
     socket.on('user:registered', u => {
-        if (!allUsersCache.find(x => x.id === u.id)) {
-            allUsersCache.push({ id: u.id, username: u.username, avatar: u.avatar });
-        }
+        addUserToCache(u);
         renderAllUsers();
     });
 
@@ -267,9 +352,18 @@ function connectSocket() {
         }
     });
 
-    socket.on('dm-req:received', req => showToast(req));
+    socket.on('dm-req:received', req => {
+        rememberPendingRequest(req);
+        showToast(req);
+        renderAllUsers();
+    });
     socket.on('dm-requests:pending', reqs => {
-        reqs.forEach(r => showToast({ id: r.id, senderId: r.sender_id, senderUsername: r.sender_username, senderAvatar: r.sender_avatar }));
+        reqs.forEach(r => {
+            const req = { id: r.id, senderId: r.sender_id, senderUsername: r.sender_username, senderAvatar: r.sender_avatar };
+            rememberPendingRequest(req);
+            showToast(req);
+        });
+        renderAllUsers();
     });
 
     socket.on('dm-req:response', ({ status, responderDbId, responderUsername, responderAvatar }) => {
@@ -277,6 +371,7 @@ function connectSocket() {
         if (status === 'accepted') {
             const avatar = responderAvatar || onlineUsers[responderDbId]?.avatar || '';
             dmPartners[responderDbId] = { partner_id: responderDbId, partner_username: responderUsername, partner_avatar: avatar };
+            addUserToCache({ id: responderDbId, username: responderUsername, avatar });
             renderDmList();
         }
         renderAllUsers();
@@ -288,12 +383,15 @@ function connectSocket() {
     });
 
     socket.on('dm-req:respond-ok', ({ status, senderDbId, senderUsername, senderAvatar }) => {
+        delete pendingRequests[senderDbId];
         if (status === 'accepted') {
             const avatar = senderAvatar || onlineUsers[senderDbId]?.avatar || '';
             dmPartners[senderDbId] = { partner_id: senderDbId, partner_username: senderUsername, partner_avatar: avatar };
+            addUserToCache({ id: senderDbId, username: senderUsername, avatar });
             renderDmList();
         }
         renderAllUsers();
+        if (activeProfileUser?.id === senderDbId) openUserProfile(senderDbId);
     });
 
     socket.on('messages:loaded', ({ room, messages }) => {
@@ -303,6 +401,7 @@ function connectSocket() {
         chatMessages.classList.remove('hidden');
         chatMessages.innerHTML = '';
         messages.forEach(m => appendMessage({
+            messageId:  m.id,
             senderDbId: m.sender_db_id,
             toDbId:     currentPartnerDbId,
             username:   m.username,
@@ -313,6 +412,25 @@ function connectSocket() {
         }));
         // Instant scroll to bottom on load (no animation lag)
         chatMessages.scrollTop = chatMessages.scrollHeight;
+    });
+
+    socket.on('msg:deleted', ({ messageId, room }) => {
+        if (room !== currentRoom) return;
+        removeMessageEl(messageId);
+    });
+
+    socket.on('dm:removed', ({ partnerDbId, room }) => {
+        delete dmPartners[partnerDbId];
+        delete sentRequests[partnerDbId];
+        delete pendingRequests[partnerDbId];
+        if (activeToasts[partnerDbId]) {
+            activeToasts[partnerDbId].remove();
+            delete activeToasts[partnerDbId];
+        }
+        if (currentPartnerDbId === partnerDbId || currentRoom === room) clearCurrentChat();
+        if (activeProfileUser?.id === partnerDbId) closeUserProfile();
+        renderDmList();
+        renderAllUsers();
     });
 
     socket.on('connect_error', () => {
@@ -345,6 +463,10 @@ function renderDmList() {
                 <div class="de-name">${esc(p.partner_username)}</div>
                 <div class="de-sub">${statusLabel(status)}</div>
             </div>`;
+        div.querySelector('.de-avatar-wrap').onclick = e => {
+            e.stopPropagation();
+            openUserProfile(p.partner_id, { username: p.partner_username, avatar });
+        };
         div.onclick = () => openDm(p.partner_id, p.partner_username, avatar, status);
         dmList.appendChild(div);
     });
@@ -361,10 +483,12 @@ function renderAllUsers() {
         const onlineInfo = onlineUsers[u.id];
         const status    = onlineInfo?.status || 'invisible';
         const isPartner = !!dmPartners[u.id];
+        const pendingIn = pendingRequests[u.id];
         const reqInfo   = sentRequests[u.id];
 
         let badge = '';
         if (isPartner)                          badge = `<span class="ur-badge open">Open DM</span>`;
+        else if (pendingIn)                     badge = `<span class="ur-badge request">Accept</span>`;
         else if (reqInfo?.status === 'pending') badge = `<span class="ur-badge pending">Pending…</span>`;
         else                                    badge = `<span class="ur-badge request">+ Request</span>`;
 
@@ -378,10 +502,7 @@ function renderAllUsers() {
             <div class="ur-info"><div class="ur-name">${esc(u.username)}</div></div>
             ${badge}`;
 
-        div.onclick = () => {
-            if (isPartner) openDm(u.id, u.username, onlineInfo?.avatar || u.avatar, status);
-            else if (!reqInfo || reqInfo.status === 'declined') socket.emit('dm-req:send', { receiverDbId: u.id });
-        };
+        div.onclick = () => openUserProfile(u.id, { username: u.username, avatar: onlineInfo?.avatar || u.avatar });
         allUsersList.appendChild(div);
     });
 }
@@ -398,6 +519,8 @@ function openDm(partnerId, username, avatar, status) {
     currentRoom        = roomFor(myUser.id, currentPartnerDbId);
 
     chAvatarWrap.style.display = 'flex';
+    chAvatarWrap.style.cursor  = 'pointer';
+    chAvatarWrap.onclick       = () => openUserProfile(currentPartnerDbId, { username, avatar });
     chAvatar.src               = avatar || '';
     setStatusDot(chStatusDot, status || 'invisible');
     chatTitle.textContent      = username;
@@ -452,21 +575,40 @@ messageInput.addEventListener('keydown', e => {
 // ── Append message ────────────────────────────────────────────────────────────
 function appendMessage(data) {
     const isSelf = data.fromSelf || data.senderDbId === myUser.id;
+    const messageId = data.messageId || data.id;
 
     // Check if we're near the bottom before appending (for auto-scroll logic)
     const isNearBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 80;
 
     const div = document.createElement('div');
     div.className = 'message';
+    if (messageId) div.dataset.messageId = messageId;
     div.innerHTML = `
         <img src="${esc(data.avatar)}" class="msg-avatar" alt="" loading="lazy">
-        <div>
+        <div class="msg-content">
             <div class="msg-header">
                 <span class="msg-username ${isSelf ? 'self' : ''}">${esc(data.username)}</span>
                 <span class="msg-time">${data.timestamp || ''}</span>
             </div>
             <div class="msg-text">${esc(data.message)}</div>
-        </div>`;
+        </div>
+        ${isSelf && messageId ? `<button class="msg-delete-btn" type="button" title="Delete message" aria-label="Delete message">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15">
+                <path d="M3 6h18"/>
+                <path d="M8 6V4h8v2"/>
+                <path d="M19 6l-1 14H6L5 6"/>
+                <path d="M10 11v5"/>
+                <path d="M14 11v5"/>
+            </svg>
+        </button>` : ''}`;
+
+    const deleteBtn = div.querySelector('.msg-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.onclick = () => {
+            div.classList.add('removing');
+            socket?.emit('msg:delete', { messageId });
+        };
+    }
     chatMessages.appendChild(div);
 
     // FIX: only auto-scroll if already near bottom (don't disrupt reading history)
@@ -478,18 +620,97 @@ function appendMessage(data) {
     }
 }
 
+function removeMessageEl(messageId) {
+    const el = chatMessages.querySelector(`[data-message-id="${messageId}"]`);
+    if (el) el.remove();
+}
+
 // ── Status modal ──────────────────────────────────────────────────────────────
-function openModal()  { statusModal.classList.remove('hidden'); modalBackdrop.classList.remove('hidden'); }
+function openModal()  { closeUserProfile(); statusModal.classList.remove('hidden'); modalBackdrop.classList.remove('hidden'); }
 function closeModal() { statusModal.classList.add('hidden');    modalBackdrop.classList.add('hidden'); }
+
+function openUserProfile(userId, fallback = {}) {
+    closeModal();
+    const profile = getUserProfile(userId, fallback);
+    if (!profile.id) return;
+
+    activeProfileUser = profile;
+    profileAvatar.src = profile.avatar || '';
+    profileUsername.textContent = profile.username;
+    profileSubtitle.textContent = profile.isPartner
+        ? statusLabel(profile.status)
+        : profile.pending
+            ? 'Incoming DM request'
+            : profile.sent?.status === 'pending'
+                ? 'DM request pending'
+                : statusLabel(profile.status);
+    setStatusDot(profileStatusDot, profile.status);
+
+    hideActionButtons();
+    if (profile.isPartner) {
+        profileOpenDmBtn.classList.remove('hidden');
+        profileRemoveDmBtn.classList.remove('hidden');
+    } else if (profile.pending) {
+        profileAcceptDmBtn.classList.remove('hidden');
+        profileRemoveDmBtn.classList.remove('hidden');
+    } else if (profile.sent?.status === 'pending') {
+        profileRemoveDmBtn.classList.remove('hidden');
+    } else {
+        profileRequestDmBtn.classList.remove('hidden');
+    }
+
+    userProfileModal.classList.remove('hidden');
+    modalBackdrop.classList.remove('hidden');
+}
+
+function closeUserProfile() {
+    userProfileModal.classList.add('hidden');
+    if (statusModal.classList.contains('hidden')) modalBackdrop.classList.add('hidden');
+    activeProfileUser = null;
+}
 
 myProfileBtn.onclick = () => openModal();
 closeModalBtn.onclick = () => closeModal();
-modalBackdrop.onclick = () => closeModal();
+closeProfileModalBtn.onclick = () => closeUserProfile();
+modalBackdrop.onclick = () => { closeModal(); closeUserProfile(); };
+
+profileOpenDmBtn.onclick = () => {
+    if (!activeProfileUser) return;
+    const { id, username, avatar, status } = activeProfileUser;
+    closeUserProfile();
+    openDm(id, username, avatar, status);
+};
+
+profileAcceptDmBtn.onclick = () => {
+    if (!activeProfileUser?.pending) return;
+    respondReq(activeProfileUser.pending, 'accepted');
+    closeUserProfile();
+};
+
+profileRequestDmBtn.onclick = () => {
+    if (!activeProfileUser) return;
+    socket?.emit('dm-req:send', { receiverDbId: activeProfileUser.id });
+    closeUserProfile();
+};
+
+profileRemoveDmBtn.onclick = () => {
+    if (!activeProfileUser) return;
+    const name = activeProfileUser.username;
+    if (!confirm(`Remove DM with ${name}?`)) return;
+    socket?.emit('dm:remove', { partnerDbId: activeProfileUser.id });
+    closeUserProfile();
+};
+
+usersToggleBtn.onclick = () => {
+    const collapsed = appScreen.classList.toggle('users-collapsed');
+    usersToggleBtn.setAttribute('aria-expanded', String(!collapsed));
+};
 
 // Close modal on Escape
 document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
         if (!statusModal.classList.contains('hidden')) closeModal();
+        if (!userProfileModal.classList.contains('hidden')) closeUserProfile();
         if (!searchResults.classList.contains('hidden')) {
             searchResults.classList.add('hidden');
             dmSearchInput.value = '';
@@ -573,8 +794,7 @@ async function doSearch(q) {
                 div.className = 'sr-item';
                 div.innerHTML = `<img src="${esc(u.avatar)}" alt="" loading="lazy"><span class="sr-name">${esc(u.username)}</span>`;
                 div.onclick = () => {
-                    if (dmPartners[u.id]) openDm(u.id, u.username, u.avatar, onlineUsers[u.id]?.status || 'invisible');
-                    else if (!sentRequests[u.id] || sentRequests[u.id].status === 'declined') socket.emit('dm-req:send', { receiverDbId: u.id });
+                    openUserProfile(u.id, { username: u.username, avatar: u.avatar });
                     searchResults.classList.add('hidden');
                     dmSearchInput.value = '';
                 };
